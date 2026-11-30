@@ -1,4 +1,11 @@
+import { createHash } from 'node:crypto';
 import { Agent, setGlobalDispatcher } from 'undici';
+import {
+  clearCachedDataForCredential,
+  deleteCachedData,
+  readCachedData,
+  writeCachedData,
+} from './apiCacheStore.js';
 import { getConfigValue } from './config.js';
 import { getBaseUrl } from './baseUrl.js';
 
@@ -20,6 +27,58 @@ const RETRYABLE_CAUSES = new Set([
   'ETIMEDOUT',
   'ENOTFOUND',
 ]);
+
+const BRANCH_READ_PATHS = ['/extension/branches/all', '/extension/branches/default'];
+const cacheableUrls = new Map([
+  ['POST /extension/scans2/listrepos', { ttl: 300_000, valid: (data) => Array.isArray(data.repos) }],
+  ...BRANCH_READ_PATHS.map((path) => [`POST ${path}`, { ttl: 30_000 }]),
+]);
+// Scan results are selected by commit today. Until reads can identify an exact
+// completed run, keep them and all status, history, and polling requests live.
+let cacheGeneration = 0;
+let cacheOperations = Promise.resolve();
+
+function digest(value) {
+  return createHash('sha256').update(value).digest('hex');
+}
+
+function generateCacheKey(token, url, method, body, tenant) {
+  const scope = tenant && [tenant.organization, tenant.service, tenant.providerBaseUrl];
+  return `${digest(token)}:${digest(JSON.stringify([1, url, method, body, scope]))}`;
+}
+
+function queueCacheOperation(operation) {
+  const result = cacheOperations.then(operation).catch(() => undefined);
+  cacheOperations = result;
+  return result;
+}
+
+function getCache(key) {
+  return queueCacheOperation(() => readCachedData(key));
+}
+
+function setCache(key, result, ttl, generation) {
+  return queueCacheOperation(() => {
+    if (generation !== cacheGeneration) return;
+    const { data, status } = result;
+    return writeCachedData(key, { data, status, lastSyncedAt: Date.now() }, ttl);
+  });
+}
+
+function invalidateFetchApiCache(keys) {
+  cacheGeneration += 1;
+  return queueCacheOperation(() => deleteCachedData(keys));
+}
+
+export function clearFetchApiCache(token) {
+  if (typeof token !== 'string' || !token) return;
+  cacheGeneration += 1;
+  return queueCacheOperation(() => clearCachedDataForCredential(digest(token)));
+}
+
+function isApiError(data) {
+  return data?.status === 'error' || data?.success === false || Boolean(data?.error);
+}
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -59,7 +118,7 @@ async function parseResponse(response) {
   return text;
 }
 
-const fetchApiResponse = async (endpoint, {
+const requestApi = async (endpoint, {
   method = 'GET',
   body = null,
   headers = {},
@@ -67,7 +126,8 @@ const fetchApiResponse = async (endpoint, {
   allowHttpError = false,
   tenant = null,
   signal = undefined,
-} = {}) => {
+  skipCache = false,
+} = {}, cacheReads = false) => {
   const baseUrl = getBaseUrl();
   const resolvedUrl = endpoint.startsWith('http') ? endpoint : `${baseUrl}${endpoint}`;
   const url = appendQuery(resolvedUrl, query);
@@ -99,6 +159,21 @@ const fetchApiResponse = async (endpoint, {
     options.signal = signal;
   }
 
+  const path = endpoint.split('?')[0];
+  const credential = typeof token === 'string' && token;
+  const cachePolicy = cacheReads && !skipCache && !signal?.aborted &&
+    process.env.CODEANT_NO_CACHE !== '1' && credential &&
+    cacheableUrls.get(`${normalizedMethod} ${path}`);
+  const generation = cacheGeneration;
+  const cacheKey = cachePolicy && generateCacheKey(token, url, normalizedMethod, options.body, tenant);
+  if (cacheKey) {
+    const cached = await getCache(cacheKey);
+    if (cached && generation === cacheGeneration) {
+      signal?.throwIfAborted();
+      return { ok: true, status: cached.status, headers: {}, data: cached.data };
+    }
+  }
+
   // Retry transient network/cold-start failures up to 2 times.
   const MAX_ATTEMPTS = 3;
   let lastErr;
@@ -120,12 +195,27 @@ const fetchApiResponse = async (endpoint, {
         throw error;
       }
 
-      return {
+      const result = {
         ok: response.ok,
         status: response.status,
         headers: Object.fromEntries(response.headers.entries()),
         data,
       };
+      if (result.ok && !isApiError(data)) {
+        if (credential && normalizedMethod === 'POST' &&
+          path === '/extension/branches/update-default' && typeof body?.repo === 'string') {
+          const branchBody = JSON.stringify({ repo: body.repo });
+          const scopes = tenant ? [null, tenant] : [null];
+          const keys = BRANCH_READ_PATHS.flatMap((readPath) => scopes.map((scope) =>
+            generateCacheKey(token, `${baseUrl}${readPath}`, 'POST', branchBody, scope)));
+          await invalidateFetchApiCache(keys);
+        }
+        if (cacheKey && !signal?.aborted && data && typeof data === 'object' &&
+          (!cachePolicy.valid || cachePolicy.valid(data))) {
+          await setCache(cacheKey, result, cachePolicy.ttl, generation);
+        }
+      }
+      return result;
     } catch (err) {
       lastErr = err;
       const cause = err?.cause?.code || err?.cause?.message || err?.cause || '';
@@ -142,13 +232,15 @@ const fetchApiResponse = async (endpoint, {
   throw lastErr;
 };
 
-const fetchApi = async (endpoint, method = 'GET', body = null) => {
-  const response = await fetchApiResponse(endpoint, { method, body });
+const fetchApiResponse = (endpoint, options) => requestApi(endpoint, options);
+
+const fetchApi = async (endpoint, method = 'GET', body = null, { skipCache, signal } = {}) => {
+  const response = await requestApi(endpoint, { method, body, skipCache, signal }, true);
   return response.data;
 };
 
-const fetchAppApi = async (endpoint, method = 'GET', body = null, tenant) => {
-  const response = await fetchApiResponse(endpoint, { method, body, tenant });
+const fetchAppApi = async (endpoint, method = 'GET', body = null, tenant, { skipCache, signal } = {}) => {
+  const response = await requestApi(endpoint, { method, body, tenant, skipCache, signal }, true);
   return response.data;
 };
 

@@ -1,18 +1,20 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { fetchApiResponse, getConfigValue, setConfigValue } = vi.hoisted(() => ({
+const { clearFetchApiCache, fetchApiResponse, getConfigValue, setConfigValue } = vi.hoisted(() => ({
+  clearFetchApiCache: vi.fn(),
   fetchApiResponse: vi.fn(),
   getConfigValue: vi.fn(),
   setConfigValue: vi.fn(),
 }));
 
-vi.mock('../src/utils/fetchApi.js', () => ({ fetchApiResponse }));
+vi.mock('../src/utils/fetchApi.js', () => ({ clearFetchApiCache, fetchApiResponse }));
 vi.mock('../src/utils/config.js', () => ({ getConfigValue, setConfigValue }));
 
 const { logoutCodeAnt } = await import('../src/utils/logout.js');
 
 describe('logoutCodeAnt', () => {
   beforeEach(() => {
+    clearFetchApiCache.mockReset();
     fetchApiResponse.mockReset();
     getConfigValue.mockReset();
     setConfigValue.mockReset();
@@ -34,6 +36,7 @@ describe('logoutCodeAnt', () => {
       signal: expect.any(AbortSignal),
     });
     expect(setConfigValue).toHaveBeenCalledWith('apiKeyV2', null);
+    expect(clearFetchApiCache).toHaveBeenCalledWith('key');
   });
 
   it('still clears the local key and reports when revocation cannot be confirmed', async () => {
@@ -45,6 +48,7 @@ describe('logoutCodeAnt', () => {
     expect(result.serverRevoked).toBe(false);
     expect(result.warning).toMatch(/could not be confirmed.*offline/);
     expect(setConfigValue).toHaveBeenCalledWith('apiKeyV2', null);
+    expect(clearFetchApiCache).toHaveBeenCalledWith('key');
   });
 
   it('bounds server revocation and still clears local authentication', async () => {
@@ -68,6 +72,7 @@ describe('logoutCodeAnt', () => {
       });
       expect(setConfigValue).toHaveBeenCalledWith('apiKeyV2', null);
       expect(process.env.CODEANT_API_TOKEN).toBeUndefined();
+      expect(clearFetchApiCache).toHaveBeenCalledWith('environment-key');
     } finally {
       vi.useRealTimers();
     }

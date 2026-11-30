@@ -1,12 +1,13 @@
 import { getConfigValue, setConfigValue } from './config.js';
-import { fetchApiResponse } from './fetchApi.js';
+import { clearFetchApiCache, fetchApiResponse } from './fetchApi.js';
 
 const DEFAULT_LOGOUT_REVOCATION_TIMEOUT_MS = 3_000;
 
 export async function logoutCodeAnt({
   revocationTimeoutMs = DEFAULT_LOGOUT_REVOCATION_TIMEOUT_MS,
 } = {}) {
-  const token = process.env.CODEANT_API_TOKEN?.trim() || getConfigValue('apiKeyV2');
+  const environmentToken = process.env.CODEANT_API_TOKEN;
+  const token = environmentToken?.trim() || getConfigValue('apiKeyV2');
   if (!token) return { wasLoggedIn: false, serverRevoked: false };
 
   const controller = new AbortController();
@@ -26,6 +27,7 @@ export async function logoutCodeAnt({
     clearTimeout(timeout);
     setConfigValue('apiKeyV2', null);
     delete process.env.CODEANT_API_TOKEN;
+    await clearFetchApiCache(environmentToken || token);
   }
   return { wasLoggedIn: true, serverRevoked, warning };
 }
