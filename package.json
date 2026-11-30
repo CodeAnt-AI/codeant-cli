@@ -69,5 +69,9 @@
   },
   "devDependencies": {
     "vitest": "^1.6.1"
+  },
+  "optionalDependencies": {
+    "@keyv/sqlite": "6.1.0",
+    "keyv": "6.1.0"
   }
 }

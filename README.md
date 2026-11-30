@@ -31,6 +31,13 @@ codeant review
 codeant <command> [options]
 ```
 
+On Node.js 22.19 or later, the CLI can cache repository and branch listings at
+`~/.codeant/cache/fetch-api.sqlite`. The cache requires Node's built-in SQLite and
+the optional npm dependencies. Other installations fetch these reads live.
+Repository lists expire after five minutes and branch reads after 30 seconds.
+Set `CODEANT_NO_CACHE=1` to bypass the cache. Scan status, history, and
+commit-based results always fetch live data.
+
 ### Commands
 
 #### `login`
