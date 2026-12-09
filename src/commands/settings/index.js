@@ -43,7 +43,7 @@ export default function registerSettingsCommands(program, { runCmd }) {
   settings
     .command('repos')
     .description('List repositories')
-    .option('--org <org>', 'Organization name (auto-picked when only one is authenticated)')
+    .option('--org <org>', 'Authenticated organization (defaults to the saved connection)')
     .action((opts) => runCmd(() => runRepos(opts)));
 
   // ── audit-logs settings ────────────────────────────────────────────────────

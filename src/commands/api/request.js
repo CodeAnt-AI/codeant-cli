@@ -76,6 +76,9 @@ export async function runApiRequest({
 } = {}) {
   const normalizedMethod = String(method || 'GET').toUpperCase();
   if (!['cli', 'token'].includes(auth)) throw new Error('--auth must be cli or token.');
+  if (auth === 'token' && !process.env.CODEANT_API_TOKEN?.trim()) {
+    throw new Error('--auth token requires CODEANT_API_TOKEN.');
+  }
   if (!METHODS.has(normalizedMethod)) {
     throw new Error(`Unsupported method ${normalizedMethod}. Use ${[...METHODS].join(', ')}.`);
   }
