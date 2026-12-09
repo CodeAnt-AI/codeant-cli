@@ -1,44 +1,42 @@
-import { fetchApi } from '../../utils/fetchApi.js';
+import { requestSettings } from './request.js';
 
-export async function runPrInstructionsGet({ instructionsType } = {}) {
-  return fetchApi('/extension/config/pullrequest/instructions/get', 'POST', {
+export async function runPrInstructionsGet({ instructionsType, ...connection } = {}) {
+  return requestSettings('/config/pullrequest/instructions/get', (tenant) => ({
+    namespace: tenant.organization,
+    author: '',
     instructions_type: instructionsType,
-  });
+  }), connection);
 }
 
-export async function runPrInstructionsSave({ instructionType, filePattern, description, descriptionFile, instructionId } = {}) {
-  return fetchApi('/extension/config/pullrequest/instructions/save', 'POST', {
+export async function runPrInstructionsSave({ instructionType, filePattern, description, descriptionFile, instructionId, ...connection } = {}) {
+  return requestSettings('/config/pullrequest/instructions/save', (tenant) => ({
+    namespace: tenant.organization,
+    author: '',
     instruction_type: instructionType,
     file_pattern: filePattern,
     description,
     description_file: descriptionFile,
     instruction_id: instructionId,
-  });
+  }), connection);
 }
 
-export async function runPrInstructionsEdit({ instructionType, instructionId, description, descriptionFile, filePattern } = {}) {
-  if (!instructionId) {
-    const err = new Error('--instruction-id is required');
-    err.exitCode = 1;
-    throw err;
-  }
-  return fetchApi('/extension/config/pullrequest/instructions/edit', 'POST', {
+export async function runPrInstructionsEdit({ instructionType, instructionId, description, descriptionFile, filePattern, ...connection } = {}) {
+  return requestSettings('/config/pullrequest/instructions/edit', (tenant) => ({
+    namespace: tenant.organization,
+    author: '',
     instruction_type: instructionType,
     instruction_id: instructionId,
     description,
     description_file: descriptionFile,
     file_pattern: filePattern,
-  });
+  }), connection);
 }
 
-export async function runPrInstructionsDelete({ instructionType, instructionId } = {}) {
-  if (!instructionId) {
-    const err = new Error('--instruction-id is required');
-    err.exitCode = 1;
-    throw err;
-  }
-  return fetchApi('/extension/config/pullrequest/instructions/delete', 'POST', {
+export async function runPrInstructionsDelete({ instructionType, instructionId, ...connection } = {}) {
+  return requestSettings('/config/pullrequest/instructions/delete', (tenant) => ({
+    namespace: tenant.organization,
+    author: '',
     instruction_type: instructionType,
     instruction_id: instructionId,
-  });
+  }), connection);
 }

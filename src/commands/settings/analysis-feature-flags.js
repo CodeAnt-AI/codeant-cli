@@ -1,25 +1,12 @@
-import { fetchApi } from '../../utils/fetchApi.js';
+import { fetchAppApi } from '../../utils/fetchApi.js';
+import { resolveCliTenant } from '../../api/tenant.js';
 
-export async function runAnalysisFeatureFlagsGet({ repo } = {}) {
-  if (!repo) {
-    const err = new Error('--repo is required');
-    err.exitCode = 1;
-    throw err;
-  }
-  return fetchApi('/extension/analysis/config/feature-flags/get', 'POST', { repo });
+export async function runAnalysisFeatureFlagsGet({ repo, service, providerBaseUrl, org } = {}) {
+  const tenant = await resolveCliTenant({ repo, service, providerBaseUrl, org });
+  return fetchAppApi('/analysis/config/feature-flags/get', 'POST', { repo }, tenant);
 }
 
-export async function runAnalysisFeatureFlagsUpdate({ repo, flags } = {}) {
-  if (!repo) {
-    const err = new Error('--repo is required');
-    err.exitCode = 1;
-    throw err;
-  }
-  if (!flags) {
-    const err = new Error('--flags is required');
-    err.exitCode = 1;
-    throw err;
-  }
+export async function runAnalysisFeatureFlagsUpdate({ repo, flags, service, providerBaseUrl, org } = {}) {
   let feature_flags;
   try {
     feature_flags = JSON.parse(flags);
@@ -28,5 +15,6 @@ export async function runAnalysisFeatureFlagsUpdate({ repo, flags } = {}) {
     err.exitCode = 1;
     throw err;
   }
-  return fetchApi('/extension/analysis/config/feature-flags/update', 'POST', { repo, feature_flags });
+  const tenant = await resolveCliTenant({ repo, service, providerBaseUrl, org });
+  return fetchAppApi('/analysis/config/feature-flags/update', 'POST', { repo, feature_flags }, tenant);
 }

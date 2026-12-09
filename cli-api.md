@@ -7,11 +7,25 @@ codeant login
 codeant scans orgs
 ```
 
-`CODEANT_API_TOKEN` and `CODEANT_API_URL` can be used instead of the saved login for agents, CI, and self-hosted installations.
+`CODEANT_API_TOKEN` and `CODEANT_API_URL` can be used instead of the saved login for agents, CI, and self-hosted installations. Explicit API URLs are used as provided; legacy hosts are no longer rewritten.
 
 The browser login binds the CLI key to the signed-in user and the exact connections visible to that user. For application API calls, the backend resolves the selected connection and injects the same verified user identity used by the app. The existing organization-membership, RBAC, repository-access, audit, and request guards still run. CLI keys expire after 90 days by default (`CLI_API_KEY_TTL_DAYS` controls the backend deployment value), and `codeant logout` revokes the key server-side before deleting it locally.
 
 Keys created before this authenticated application-API bridge do not contain the verified user identity. Run `codeant logout` followed by `codeant login` once after upgrading.
+
+## Shared settings routes
+
+Feature flags, PR instructions, branches, recurring scans, sprint/CVE reports, audit events, and team management call the existing dashboard routes. The CLI silently fills in organization, provider, and provider base URL. Explicit flags take precedence; otherwise it uses the repository-matching connection, the saved connection for the current API server when it matches, or the first authenticated connection. Successful connection selection is remembered locally unless `CODEANT_API_TOKEN` is set. Override any selection with `--org`, `--service`, or `--provider-base-url`.
+
+```bash
+codeant settings feature-flags-get --repo Acme/api --v2
+codeant settings analysis-feature-flags-get --repo Acme/api
+codeant settings feature-flags-get --repo Acme/api --service gitlab --provider-base-url https://gitlab.acme.test
+```
+
+The corresponding update commands accept the same connection options. Their existing `--flags` replacement behavior is unchanged. Deploy the shared-route backend authentication changes before releasing this CLI update.
+
+Settings commands return the shared API response directly; for example, `branches-update-default` returns `branches`. Schedule creators come from the authenticated identity, so `--created-by` is no longer accepted.
 
 ## Hotlist findings
 
@@ -63,6 +77,17 @@ Use `codeant findings` for first-class access to repository findings, organizati
 
 ## Any app API
 
+There is no per-route CLI allowlist. Call the same method/path used by the app:
+
+```bash
+codeant api request POST /account/subscriptions/list --body '{}'
+codeant api request POST /account/audit/events/export --body '{}' --output audit.json
+```
+
+Webhooks, OAuth callbacks, internal workers, and APIs using SCM/CodeAnt integration tokens retain their endpoint-specific authentication. To call those endpoints with the required bearer credential, set `CODEANT_API_TOKEN` and use `api request ... --auth token`; this skips CLI connection discovery, without bypassing any server checks.
+
+Use `--query` for GET/HEAD requests. `--output` writes the exact successful response bytes, including PDF, ZIP, CSV, and other exports. API errors retain their status/message and do not overwrite the output file. Request payloads must follow the existing endpoint schema. For shared app handlers that require a provider token, an empty `access_token` (or non-GitHub `bitbucket_access_token`) requests the selected integration's stored credential after organization membership is checked.
+
 Use the generic request command when a first-class command does not exist yet:
 
 ```bash
@@ -98,7 +123,7 @@ Security properties:
 
 - The path must start with `/` and is always resolved against the configured CodeAnt API host. Absolute and protocol-relative URLs are rejected, so the bearer token cannot be forwarded to another host.
 - Authentication is supplied from `CODEANT_API_TOKEN` or the key saved by `codeant login`.
-- `--org`, `--service`, and the discovered provider base URL must match one saved login connection exactly. They are auto-selected only when unambiguous. Use `--provider-base-url` for a self-hosted override.
+- `--org`, `--service`, and the discovered provider base URL must match one saved login connection exactly. They are selected automatically from the authenticated connections and the saved default. Use `--provider-base-url` for a self-hosted override.
 - POST/PUT/PATCH/DELETE bodies must be JSON objects. The CLI adds the selected tenant fields before sending the request; conflicting tenant values are rejected by the backend.
 - `Authorization`, `Cookie`, `Host`, `Content-Length`, and the `X-CodeAnt-CLI-*` tenant headers cannot be overridden.
 - The backend remains authoritative for account access, organization membership, RBAC, and endpoint authorization.
@@ -123,8 +148,8 @@ Set `CODEANT_READ_ONLY=0` to opt in to write tools, including `codeant_api_reque
 | Error | Resolution |
 |---|---|
 | No matching organization | Run `codeant scans orgs`, then pass its exact `organizationName` and `service`. |
-| Multiple organizations match | Pass both `--org` and `--service`. |
-| Access denied (403) | Run `codeant logout`, then `codeant login`, or replace `CODEANT_API_TOKEN`. |
+| Use another connection | Override with `--org`, `--service`, and/or `--provider-base-url`; the choice is remembered for subsequent requests. |
+| Access denied (403) | Check the selected connection and the permission named by the backend. Re-login only when the response indicates invalid authentication. |
 | Invalid token after upgrading | Older keys lack verified CLI identity metadata. Run `codeant logout`, then `codeant login`. |
 | Hotlist is still building | Retry, or increase `--max-wait`. |
 | Finding not found | Refresh the app/Hotlist and copy the current stable finding ID and tenant context. |
@@ -138,3 +163,5 @@ Poll `POST /extension/scans2/secrets/history/status` with `repo` and `scan_run_i
 The authenticated application aliases are `/analysis/secrets/repository/status` and `/analysis/secrets/repository/fetch`. Existing `/api/analysis/start` also accepts `scan_types: ["historical_secrets"]` with its existing authentication contract. `/api/analysis/results/secrets` and `/api/analysis/results/sca` expose the same safe validation and dependency evidence as extension readers.
 
 See [the history workflow and SCA contract](scans.md#git-history-secrets-beta) for commands, state meanings, comparison semantics, and migration details. Deploy backend support first. Older artifacts remain readable; no automatic rescans or backfills are triggered.
+
+Legacy extension operation route files carry a retirement TODO for **2027-01-22** (45 days after this migration). Removal requires updated CLI/IDE clients and equivalent shared flows; login/logout/status and dashboard/version endpoints are explicitly retained, and operations without equivalent shared flows remain available until migrated.

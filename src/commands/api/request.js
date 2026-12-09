@@ -71,8 +71,11 @@ export async function runApiRequest({
   org,
   service,
   providerBaseUrl,
+  output,
+  auth = 'cli',
 } = {}) {
   const normalizedMethod = String(method || 'GET').toUpperCase();
+  if (!['cli', 'token'].includes(auth)) throw new Error('--auth must be cli or token.');
   if (!METHODS.has(normalizedMethod)) {
     throw new Error(`Unsupported method ${normalizedMethod}. Use ${[...METHODS].join(', ')}.`);
   }
@@ -85,25 +88,37 @@ export async function runApiRequest({
     requestBody = parseJsonValue(await readFile(bodyFile, 'utf8'), 'body file');
   }
 
-  const tenant = await resolveCliTenant({ org, service, providerBaseUrl });
-  if (!['GET', 'HEAD'].includes(normalizedMethod)) {
+  const normalizedPath = normalizeApiPath(path);
+  const requestHeaders = parseHeaders(headers);
+  const requestQuery = parseJsonObject(query, 'query');
+  if (['GET', 'HEAD'].includes(normalizedMethod) && requestBody !== undefined) {
+    throw new Error('Use --query for GET/HEAD requests; these methods cannot send a body.');
+  }
+  const tenant = auth === 'token' ? null : await resolveCliTenant({
+    org: org || requestBody?.org || requestBody?.organization_id || requestQuery?.org,
+    service: service || requestBody?.service || requestQuery?.service,
+    providerBaseUrl,
+    repo: requestBody?.repo || requestBody?.repository || requestQuery?.repo,
+  });
+  if (tenant && !['GET', 'HEAD'].includes(normalizedMethod)) {
     if (requestBody !== undefined && (!requestBody || typeof requestBody !== 'object' || Array.isArray(requestBody))) {
       throw new Error('Authenticated application API request bodies must be JSON objects.');
     }
     requestBody = { ...tenant.requestBody, ...(requestBody || {}) };
   }
-  const response = await fetchApiResponse(normalizeApiPath(path), {
+  const response = await fetchApiResponse(normalizedPath, {
     method: normalizedMethod,
-    query: parseJsonObject(query, 'query'),
+    query: requestQuery,
     body: requestBody,
-    headers: parseHeaders(headers),
+    headers: requestHeaders,
     allowHttpError: true,
     tenant,
+    ...(output ? { outputFile: output } : {}),
   });
   return {
     ok: response.ok,
     status: response.status,
-    tenant: tenant.requestBody,
+    tenant: tenant?.requestBody || null,
     data: response.data,
   };
 }

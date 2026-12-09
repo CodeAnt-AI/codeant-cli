@@ -1,26 +1,13 @@
-import { fetchApi } from '../../utils/fetchApi.js';
+import { fetchAppApi } from '../../utils/fetchApi.js';
+import { resolveCliTenant } from '../../api/tenant.js';
 
-export async function runFeatureFlagsGet({ repo, v2 = false } = {}) {
-  if (!repo) {
-    const err = new Error('--repo is required');
-    err.exitCode = 1;
-    throw err;
-  }
-  const version = v2 ? 'v2' : 'v1';
-  return fetchApi(`/extension/config/feature-flags/${version}/get`, 'POST', { repo });
+export async function runFeatureFlagsGet({ repo, v2 = false, service, providerBaseUrl, org } = {}) {
+  const tenant = await resolveCliTenant({ repo, service, providerBaseUrl, org });
+  const path = v2 ? '/config/pull-request/v2/feature-flags' : '/config/pullrequest/feature_flags';
+  return fetchAppApi(`${path}/get`, 'POST', v2 ? { repo } : { username: repo }, tenant);
 }
 
-export async function runFeatureFlagsUpdate({ repo, flags, v2 = false } = {}) {
-  if (!repo) {
-    const err = new Error('--repo is required');
-    err.exitCode = 1;
-    throw err;
-  }
-  if (!flags) {
-    const err = new Error('--flags is required');
-    err.exitCode = 1;
-    throw err;
-  }
+export async function runFeatureFlagsUpdate({ repo, flags, v2 = false, service, providerBaseUrl, org } = {}) {
   let feature_flags;
   try {
     feature_flags = JSON.parse(flags);
@@ -29,6 +16,7 @@ export async function runFeatureFlagsUpdate({ repo, flags, v2 = false } = {}) {
     err.exitCode = 1;
     throw err;
   }
-  const version = v2 ? 'v2' : 'v1';
-  return fetchApi(`/extension/config/feature-flags/${version}/update`, 'POST', { repo, feature_flags });
+  const tenant = await resolveCliTenant({ repo, service, providerBaseUrl, org });
+  const path = v2 ? '/config/pull-request/v2/feature-flags' : '/config/pullrequest/feature_flags';
+  return fetchAppApi(`${path}/update`, 'POST', { ...(v2 ? { repo } : { username: repo }), feature_flags }, tenant);
 }
