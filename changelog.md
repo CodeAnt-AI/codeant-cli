@@ -1,5 +1,9 @@
 # Changelog
 
+## [0.5.18] - 09/12/2026
+
+- Unified CLI access to application APIs with automatic connection defaults, provider overrides, and stricter token authentication.
+
 ## [0.5.17] - 05/11/2026
 
 - Using CodeAnt's proprietary scanner.
