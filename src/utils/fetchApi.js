@@ -1,6 +1,7 @@
 import { Agent, setGlobalDispatcher } from 'undici';
 import { getConfigValue } from './config.js';
 import { getBaseUrl } from './baseUrl.js';
+import { writeFile } from 'node:fs/promises';
 
 // Undici's default TCP connect timeout (10s) is too short for cold-start
 // Lambda / API-Gateway TLS handshakes under burst load (the headless review
@@ -24,6 +25,8 @@ const RETRYABLE_CAUSES = new Set([
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 function responseMessage(data, status) {
+  if (typeof data === 'string' && data) return data;
+  if (typeof data?.detail === 'string') return data.detail;
   if (typeof data?.error?.message === 'string') return data.error.message;
   if (typeof data?.message === 'string') return data.message;
   if (typeof data?.error === 'string') return data.error;
@@ -67,6 +70,7 @@ const fetchApiResponse = async (endpoint, {
   allowHttpError = false,
   tenant = null,
   signal = undefined,
+  outputFile = undefined,
 } = {}) => {
   const baseUrl = getBaseUrl();
   const resolvedUrl = endpoint.startsWith('http') ? endpoint : `${baseUrl}${endpoint}`;
@@ -107,8 +111,9 @@ const fetchApiResponse = async (endpoint, {
       const response = await fetch(url, options);
       // console.error('API Response Status:', response.status);
 
-      if (response.status === 403) {
-        throw new Error('Access denied (403). Please run `codeant logout` and then `codeant login` to re-authenticate.');
+      if (outputFile && response.ok) {
+        await writeFile(outputFile, Buffer.from(await response.arrayBuffer()));
+        return { ok: true, status: response.status, headers: Object.fromEntries(response.headers.entries()), data: { output: outputFile } };
       }
 
       const data = await parseResponse(response);

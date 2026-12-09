@@ -10,10 +10,11 @@ import { fetchApi } from '../utils/fetchApi.js';
  *   repos: [{ name, full_name, pushed_at, ... }]
  * }
  */
-export async function listRepos(organizationName) {
+export async function listRepos(organizationName, tenant) {
   try {
     const response = await fetchApi('/extension/scans2/listrepos', 'POST', {
       org: organizationName,
+      ...(tenant ? { service: tenant.service, provider_base_url: tenant.providerBaseUrl } : {}),
     });
 
     if (!response) {
