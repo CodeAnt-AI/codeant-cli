@@ -54,7 +54,7 @@
   ],
   "dependencies": {
     "@gitbeaker/rest": "^43.8.0",
-    "@modelcontextprotocol/sdk": "^1.29.0",
+    "@modelcontextprotocol/sdk": "1.32.0",
     "@octokit/rest": "^22.0.1",
     "azure-devops-node-api": "^15.1.2",
     "bitbucket": "^2.12.0",
