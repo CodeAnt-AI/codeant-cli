@@ -111,7 +111,7 @@ export async function runReviewHeadless(options = {}) {
     onProgress('Fetching diff...');
 
     const helper = new ReviewApiHelper(workspacePath);
-    await helper.init();
+    await helper.init(scanType);
     const gitRoot = helper.getGitRoot() || workspacePath;
     const requestBody = await helper.buildReviewApiRequest(scanType, include, exclude, { lastNCommits, baseBranch, baseCommit, selectedCommits, maxFiles });
 
@@ -149,6 +149,7 @@ export async function runReviewHeadless(options = {}) {
 
     // ── Per-batch agent turn loops (parallel, fault-tolerant) ────────────
     // Each review session covers a batch of up to five files.
+    const failures = [];
     const perFileResults = await Promise.all(
       perFileRequests.map(async (fileReq) => {
         const filenames = fileReq._filenames || [];
@@ -165,7 +166,9 @@ export async function runReviewHeadless(options = {}) {
           onProgress(`Done reviewing ${label}`);
           return result;
         } catch (err) {
-          console.error(`[error] Failed to review ${label}: ${err.message}`);
+          const message = `Failed to review ${label}: ${err.message}`;
+          failures.push(message);
+          console.error(`[error] ${message}`);
           return { finalMessage: null, finalOutput: null };
         }
       })
@@ -188,9 +191,9 @@ export async function runReviewHeadless(options = {}) {
 
     // ── Per-batch rejector loops (parallel, fault-tolerant) ──────────────
     const rejectorResults = await Promise.all(
-      perFileWithSuggestions.map(async ({ diff_content, file_contents, rejector_input }, i) => {
+      perFileWithSuggestions.map(async ({ diff_content, file_contents, generator_output, rejector_input }, i) => {
         try {
-          return await runTurnLoop(
+          const result = await runTurnLoop(
             {
               diff_content,
               file_contents,
@@ -200,23 +203,24 @@ export async function runReviewHeadless(options = {}) {
             gitRoot,
             true
           );
+          return {
+            diff_content,
+            generator_output,
+            rejector_output: result.finalOutput || { code_suggestions: [] },
+          };
         } catch (err) {
-          console.error(`[error] Rejector failed for batch ${i}: ${err.message}`);
-          return { finalMessage: null, finalOutput: null };
+          const message = `Rejector failed for batch ${i + 1}: ${err.message}`;
+          failures.push(message);
+          console.error(`[error] ${message}`);
+          return null;
         }
       })
     );
 
     const finalizedResults = await Promise.all(
-      rejectorResults.map((result, i) => fetchApi(
-        '/extension/pr-review/agent/finalize',
-        'POST',
-        {
-          diff_content: perFileWithSuggestions[i].diff_content,
-          generator_output: perFileWithSuggestions[i].generator_output,
-          rejector_output: result.finalOutput || { code_suggestions: [] },
-        }
-      ))
+      rejectorResults.filter(Boolean).map(payload =>
+        fetchApi('/extension/pr-review/agent/finalize', 'POST', payload)
+      )
     );
 
     const issues = finalizedResults.flatMap(r =>
@@ -227,6 +231,12 @@ export async function runReviewHeadless(options = {}) {
         label: issue.label || 'Code Quality',
       }))
     );
+
+    if (failures.length) {
+      const error = failures.join('\n');
+      track('review_error', { scan_type: scanType, source: 'headless', error });
+      return { issues, meta, error, noFiles: false };
+    }
 
     const labelCounts = {};
     for (const i of issues) { labelCounts[i.label] = (labelCounts[i.label] || 0) + 1; }
