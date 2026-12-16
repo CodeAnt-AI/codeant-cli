@@ -11,7 +11,6 @@ const MAX_TURNS = 5;
  */
 async function runTurnLoop(initialPayload, gitRoot, isRejectorLoop) {
   let nextPayload = initialPayload;
-  let finalMessage = null;
   let finalOutput = null;
   let rejectorInput = null;
 
@@ -30,7 +29,6 @@ async function runTurnLoop(initialPayload, gitRoot, isRejectorLoop) {
       throw new Error('Missing session_id in agent response');
     }
 
-    finalMessage = assistantMsg;
     if (resp.output) finalOutput = resp.output;
     if (resp.rejector_input) rejectorInput = resp.rejector_input;
 
@@ -38,11 +36,14 @@ async function runTurnLoop(initialPayload, gitRoot, isRejectorLoop) {
       if (isRejectorLoop && resp.parsing_error) {
         console.error('Warning: parsing error in rejector response');
       }
-      break;
+      return { finalMessage: assistantMsg, finalOutput, rejectorInput };
     }
 
     const toolCalls = assistantMsg?.tool_calls || [];
-    if (toolCalls.length === 0) break;
+    if (toolCalls.length === 0) {
+      throw new Error('Review incomplete: agent returned no tool calls before completion');
+    }
+    if (turn + 1 === MAX_TURNS) break;
 
     const toolResults = await Promise.all(
       toolCalls.map(async (tc) => ({
@@ -54,7 +55,7 @@ async function runTurnLoop(initialPayload, gitRoot, isRejectorLoop) {
     nextPayload = { session_id: sessionId, tool_results: toolResults };
   }
 
-  return { finalMessage, finalOutput, rejectorInput };
+  throw new Error(`Review incomplete: agent exceeded the ${MAX_TURNS}-turn limit`);
 }
 
 /**
@@ -218,13 +219,21 @@ export async function runReviewHeadless(options = {}) {
     );
 
     const finalizedResults = await Promise.all(
-      rejectorResults.filter(Boolean).map(payload =>
-        fetchApi('/extension/pr-review/agent/finalize', 'POST', payload)
-      )
+      rejectorResults.map(async (payload, i) => {
+        if (!payload) return null;
+        try {
+          return await fetchApi('/extension/pr-review/agent/finalize', 'POST', payload);
+        } catch (err) {
+          const message = `Finalization failed for batch ${i + 1}: ${err.message}`;
+          failures.push(message);
+          console.error(`[error] ${message}`);
+          return null;
+        }
+      })
     );
 
     const issues = finalizedResults.flatMap(r =>
-      (r.output?.code_suggestions || []).map(issue => ({
+      (r?.output?.code_suggestions || []).map(issue => ({
         issue_content: issue.suggestion_content || issue.one_sentence_summary || '',
         relevant_file: issue.relevant_file || 'Unknown',
         start_line: issue.relevant_lines_start || 0,
