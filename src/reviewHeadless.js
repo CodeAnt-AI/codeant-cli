@@ -9,10 +9,9 @@ const MAX_TURNS = 5;
 /**
  * Run a single agent turn loop (planner, generator, or rejector).
  */
-async function runTurnLoop(initialPayload, gitRoot, isRejectorLoop) {
+async function runTurnLoop(initialPayload, gitRoot) {
   let nextPayload = initialPayload;
-  let finalMessage = null;
-  let finalOutput = null;
+  const stage = initialPayload.prompt_template_name || 'feedback_generator';
   let rejectorInput = null;
 
   for (let turn = 0; turn < MAX_TURNS; turn += 1) {
@@ -30,19 +29,27 @@ async function runTurnLoop(initialPayload, gitRoot, isRejectorLoop) {
       throw new Error('Missing session_id in agent response');
     }
 
-    finalMessage = assistantMsg;
-    if (resp.output) finalOutput = resp.output;
     if (resp.rejector_input) rejectorInput = resp.rejector_input;
 
     if (done) {
-      if (isRejectorLoop && resp.parsing_error) {
-        console.error('Warning: parsing error in rejector response');
+      if (resp.parsing_error) {
+        throw new Error(`Review incomplete: failed to parse ${stage} output`);
       }
-      break;
+      const output = resp.output;
+      const validOutput = stage === 'risk_planner'
+        ? typeof output?.risk_hypotheses === 'string'
+        : Array.isArray(output?.code_suggestions);
+      if (!validOutput) {
+        throw new Error(`Review incomplete: missing or invalid ${stage} output`);
+      }
+      return { finalMessage: assistantMsg, finalOutput: output, rejectorInput };
     }
 
     const toolCalls = assistantMsg?.tool_calls || [];
-    if (toolCalls.length === 0) break;
+    if (toolCalls.length === 0) {
+      throw new Error('Review incomplete: agent returned no tool calls before completion');
+    }
+    if (turn + 1 === MAX_TURNS) break;
 
     const toolResults = await Promise.all(
       toolCalls.map(async (tc) => ({
@@ -54,7 +61,7 @@ async function runTurnLoop(initialPayload, gitRoot, isRejectorLoop) {
     nextPayload = { session_id: sessionId, tool_results: toolResults };
   }
 
-  return { finalMessage, finalOutput, rejectorInput };
+  throw new Error(`Review incomplete: agent exceeded the ${MAX_TURNS}-turn limit`);
 }
 
 /**
@@ -111,7 +118,7 @@ export async function runReviewHeadless(options = {}) {
     onProgress('Fetching diff...');
 
     const helper = new ReviewApiHelper(workspacePath);
-    await helper.init();
+    await helper.init(scanType);
     const gitRoot = helper.getGitRoot() || workspacePath;
     const requestBody = await helper.buildReviewApiRequest(scanType, include, exclude, { lastNCommits, baseBranch, baseCommit, selectedCommits, maxFiles });
 
@@ -138,8 +145,7 @@ export async function runReviewHeadless(options = {}) {
           diff_content: requestBody.diff_content,
           prompt_template_name: 'risk_planner',
         },
-        gitRoot,
-        false
+        gitRoot
       );
       riskHypotheses = plannerResult.finalOutput?.risk_hypotheses || '';
     } catch (err) {
@@ -149,6 +155,7 @@ export async function runReviewHeadless(options = {}) {
 
     // ── Per-batch agent turn loops (parallel, fault-tolerant) ────────────
     // Each review session covers a batch of up to five files.
+    const failures = [];
     const perFileResults = await Promise.all(
       perFileRequests.map(async (fileReq) => {
         const filenames = fileReq._filenames || [];
@@ -161,11 +168,13 @@ export async function runReviewHeadless(options = {}) {
 
         try {
           onProgress(`Reviewing ${label}...`);
-          const result = await runTurnLoop(payload, gitRoot, false);
+          const result = await runTurnLoop(payload, gitRoot);
           onProgress(`Done reviewing ${label}`);
           return result;
         } catch (err) {
-          console.error(`[error] Failed to review ${label}: ${err.message}`);
+          const message = `Failed to review ${label}: ${err.message}`;
+          failures.push(message);
+          console.error(`[error] ${message}`);
           return { finalMessage: null, finalOutput: null };
         }
       })
@@ -188,45 +197,59 @@ export async function runReviewHeadless(options = {}) {
 
     // ── Per-batch rejector loops (parallel, fault-tolerant) ──────────────
     const rejectorResults = await Promise.all(
-      perFileWithSuggestions.map(async ({ diff_content, file_contents, rejector_input }, i) => {
+      perFileWithSuggestions.map(async ({ diff_content, file_contents, generator_output, rejector_input }, i) => {
         try {
-          return await runTurnLoop(
+          const result = await runTurnLoop(
             {
               diff_content,
               file_contents,
               prompt_template_name: 'rejector',
               extra_variables: rejector_input,
             },
-            gitRoot,
-            true
+            gitRoot
           );
+          return {
+            diff_content,
+            generator_output,
+            rejector_output: result.finalOutput,
+          };
         } catch (err) {
-          console.error(`[error] Rejector failed for batch ${i}: ${err.message}`);
-          return { finalMessage: null, finalOutput: null };
+          const message = `Rejector failed for batch ${i + 1}: ${err.message}`;
+          failures.push(message);
+          console.error(`[error] ${message}`);
+          return null;
         }
       })
     );
 
     const finalizedResults = await Promise.all(
-      rejectorResults.map((result, i) => fetchApi(
-        '/extension/pr-review/agent/finalize',
-        'POST',
-        {
-          diff_content: perFileWithSuggestions[i].diff_content,
-          generator_output: perFileWithSuggestions[i].generator_output,
-          rejector_output: result.finalOutput || { code_suggestions: [] },
+      rejectorResults.map(async (payload, i) => {
+        if (!payload) return null;
+        try {
+          return await fetchApi('/extension/pr-review/agent/finalize', 'POST', payload);
+        } catch (err) {
+          const message = `Finalization failed for batch ${i + 1}: ${err.message}`;
+          failures.push(message);
+          console.error(`[error] ${message}`);
+          return null;
         }
-      ))
+      })
     );
 
     const issues = finalizedResults.flatMap(r =>
-      (r.output?.code_suggestions || []).map(issue => ({
+      (r?.output?.code_suggestions || []).map(issue => ({
         issue_content: issue.suggestion_content || issue.one_sentence_summary || '',
         relevant_file: issue.relevant_file || 'Unknown',
         start_line: issue.relevant_lines_start || 0,
         label: issue.label || 'Code Quality',
       }))
     );
+
+    if (failures.length) {
+      const error = failures.join('\n');
+      track('review_error', { scan_type: scanType, source: 'headless', error });
+      return { issues, meta, error, noFiles: false };
+    }
 
     const labelCounts = {};
     for (const i of issues) { labelCounts[i.label] = (labelCounts[i.label] || 0) + 1; }

@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.5.19] - 16/12/2026
+
+- `review --last-commit` and `review --last-n-commits` now skip the remote Git fetch.
+- Failed review requests now return a nonzero exit code in interactive and headless mode. Headless reviews also report incomplete batches and retain findings from batches that finished successfully.
+
 ## [0.5.18] - 09/12/2026
 
 - Unified CLI access to application APIs with automatic connection defaults, provider overrides, and stricter token authentication.
