@@ -10,7 +10,7 @@ import { afterAll, beforeAll, expect, it } from 'vitest';
 const exec = promisify(execFile);
 const cli = fileURLToPath(new URL('../src/index.js', import.meta.url));
 const message = 'The review model timed out. Try again with fewer changes.';
-let dir, repo, server, failedStage;
+let dir, repo, server, failedStage, terminalReply;
 const stages = [];
 
 beforeAll(async () => {
@@ -33,10 +33,12 @@ beforeAll(async () => {
     for await (const chunk of req) body += chunk;
     const stage = JSON.parse(body).prompt_template_name || 'feedback_generator';
     stages.push(stage);
-    const failed = stage === failedStage;
+    const failed = stage === failedStage && !terminalReply;
     res.writeHead(failed ? 500 : 200, { 'Content-Type': 'application/json' });
+    const output = stage === 'risk_planner' ? { risk_hypotheses: '' } : { code_suggestions: [{}] };
+    const reply = stage === failedStage && terminalReply ? terminalReply : { output };
     res.end(JSON.stringify(failed ? { error: message } : {
-      session_id: 'local', done: true, response: {}, output: { code_suggestions: [{}] },
+      session_id: 'local', done: true, response: {}, ...reply,
     }));
   });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
@@ -48,11 +50,14 @@ afterAll(async () => {
 });
 
 it.each([
-  ['interactive', 'feedback_generator'],
-  ['headless', 'feedback_generator'],
-  ['headless', 'rejector'],
-])('%s review exits nonzero on a %s timeout', async (mode, stage) => {
+  ['interactive', 'feedback_generator', null, message],
+  ['headless', 'feedback_generator', null, message],
+  ['headless', 'rejector', null, message],
+  ['headless', 'feedback_generator', {}, 'missing or invalid'],
+  ['headless', 'rejector', { parsing_error: true, output: { code_suggestions: [] } }, 'failed to parse'],
+])('%s reports %s failure (%j)', async (mode, stage, reply, expected) => {
   failedStage = stage;
+  terminalReply = reply;
   stages.length = 0;
   const trace = path.join(dir, `git-${mode}-${stage}.log`);
   const args = [cli, 'review', '--last-commit'];
@@ -64,8 +69,8 @@ it.each([
       CODEANT_API_URL: `http://127.0.0.1:${server.address().port}`, CODEANT_API_TOKEN: 'local-test' },
   }).catch(err => err);
   expect(failure.code).toBe(1);
-  expect(failure.stdout + failure.stderr).toContain(message);
-  if (mode === 'headless') expect(JSON.parse(failure.stdout).error).toContain(message);
+  expect(failure.stdout + failure.stderr).toContain(expected);
+  if (mode === 'headless') expect(JSON.parse(failure.stdout).error).toContain(expected);
   expect(stages).toEqual(stage === 'rejector'
     ? ['risk_planner', 'feedback_generator', 'rejector']
     : ['risk_planner', 'feedback_generator']);

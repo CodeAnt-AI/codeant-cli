@@ -9,9 +9,9 @@ const MAX_TURNS = 5;
 /**
  * Run a single agent turn loop (planner, generator, or rejector).
  */
-async function runTurnLoop(initialPayload, gitRoot, isRejectorLoop) {
+async function runTurnLoop(initialPayload, gitRoot) {
   let nextPayload = initialPayload;
-  let finalOutput = null;
+  const stage = initialPayload.prompt_template_name || 'feedback_generator';
   let rejectorInput = null;
 
   for (let turn = 0; turn < MAX_TURNS; turn += 1) {
@@ -29,14 +29,20 @@ async function runTurnLoop(initialPayload, gitRoot, isRejectorLoop) {
       throw new Error('Missing session_id in agent response');
     }
 
-    if (resp.output) finalOutput = resp.output;
     if (resp.rejector_input) rejectorInput = resp.rejector_input;
 
     if (done) {
-      if (isRejectorLoop && resp.parsing_error) {
-        console.error('Warning: parsing error in rejector response');
+      if (resp.parsing_error) {
+        throw new Error(`Review incomplete: failed to parse ${stage} output`);
       }
-      return { finalMessage: assistantMsg, finalOutput, rejectorInput };
+      const output = resp.output;
+      const validOutput = stage === 'risk_planner'
+        ? typeof output?.risk_hypotheses === 'string'
+        : Array.isArray(output?.code_suggestions);
+      if (!validOutput) {
+        throw new Error(`Review incomplete: missing or invalid ${stage} output`);
+      }
+      return { finalMessage: assistantMsg, finalOutput: output, rejectorInput };
     }
 
     const toolCalls = assistantMsg?.tool_calls || [];
@@ -139,8 +145,7 @@ export async function runReviewHeadless(options = {}) {
           diff_content: requestBody.diff_content,
           prompt_template_name: 'risk_planner',
         },
-        gitRoot,
-        false
+        gitRoot
       );
       riskHypotheses = plannerResult.finalOutput?.risk_hypotheses || '';
     } catch (err) {
@@ -163,7 +168,7 @@ export async function runReviewHeadless(options = {}) {
 
         try {
           onProgress(`Reviewing ${label}...`);
-          const result = await runTurnLoop(payload, gitRoot, false);
+          const result = await runTurnLoop(payload, gitRoot);
           onProgress(`Done reviewing ${label}`);
           return result;
         } catch (err) {
@@ -201,13 +206,12 @@ export async function runReviewHeadless(options = {}) {
               prompt_template_name: 'rejector',
               extra_variables: rejector_input,
             },
-            gitRoot,
-            true
+            gitRoot
           );
           return {
             diff_content,
             generator_output,
-            rejector_output: result.finalOutput || { code_suggestions: [] },
+            rejector_output: result.finalOutput,
           };
         } catch (err) {
           const message = `Rejector failed for batch ${i + 1}: ${err.message}`;
