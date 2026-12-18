@@ -10,8 +10,8 @@ class CommonApiHelper {
     this.gitHelper = new GitDiffHelper(workspacePath);
   }
 
-  async init() {
-    await this.gitHelper.init();
+  async init(scanType) {
+    await this.gitHelper.init({ fetchRemote: scanType !== 'last-commit' && scanType !== 'last-n-commits' });
   }
 
   /**
