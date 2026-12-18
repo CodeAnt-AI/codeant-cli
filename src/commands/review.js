@@ -60,7 +60,7 @@ export default function Review({ scanType = 'all', lastNCommits = 1, failOn = 'C
         setStatus('fetching_diff');
 
         const helper = new ReviewApiHelper(process.cwd());
-        await helper.init();
+        await helper.init(scanType);
         const gitRoot = helper.getGitRoot() || process.cwd();
         const requestBody = await helper.buildReviewApiRequest(scanType, include, exclude, { lastNCommits, baseBranch, baseCommit, maxFiles });
 
@@ -224,6 +224,7 @@ export default function Review({ scanType = 'all', lastNCommits = 1, failOn = 'C
     } else if (status === 'no_files') {
       setTimeout(() => exit(), 100);
     } else if (status === 'error') {
+      process.exitCode = 1;
       setTimeout(() => exit(new Error(error)), 100);
     }
   }, [status, issues, failOn, exit, error]);

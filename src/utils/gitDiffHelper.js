@@ -82,18 +82,15 @@ class GitDiffHelper {
   /**
    * Initialize the helper: finds git root, current branch, default branch, and base commit
    */
-  async init() {
+  async init({ fetchRemote = true } = {}) {
     // Find git root
     this.gitRoot = await this.findGitRoot(this.workspacePath);
     if (!this.gitRoot) {
       throw new Error('Could not find a .git directory.');
     }
 
-    try {
-      // Try to fetch origin (silently fails if no remote)
+    if (fetchRemote) {
       await this.fetchOrigin();
-    } catch (err) {
-      // No remote, continue anyway
     }
 
     try {
