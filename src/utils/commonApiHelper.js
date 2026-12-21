@@ -11,7 +11,8 @@ class CommonApiHelper {
   }
 
   async init(scanType) {
-    await this.gitHelper.init({ fetchRemote: scanType !== 'last-commit' && scanType !== 'last-n-commits' });
+    const localOnly = ['uncommitted', 'last-commit', 'last-n-commits'].includes(scanType);
+    await this.gitHelper.init({ fetchRemote: !localOnly });
   }
 
   /**

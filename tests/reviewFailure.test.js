@@ -76,3 +76,28 @@ it.each([
     : ['risk_planner', 'feedback_generator']);
   expect(await readFile(trace, 'utf8')).not.toContain('git fetch');
 }, 15000);
+
+it.each(['interactive', 'headless'])('reviews uncommitted worktree changes without fetching in %s mode', async mode => {
+  const worktree = path.join(dir, `worktree-${mode}`);
+  await exec('git', ['worktree', 'add', '--detach', worktree, 'HEAD'], { cwd: repo });
+  await writeFile(path.join(worktree, 'sample.js'), 'export const sample = 2;\n');
+  await writeFile(path.join(worktree, 'new.js'), 'export const added = true;\n');
+
+  failedStage = 'feedback_generator';
+  terminalReply = { output: { code_suggestions: [] } };
+  stages.length = 0;
+  const trace = path.join(dir, `git-uncommitted-${mode}.log`);
+  const args = [cli, 'review', '--uncommitted'];
+  if (mode === 'headless') args.push('--headless');
+  const { stdout } = await exec(process.execPath, args, {
+    cwd: worktree,
+    timeout: 10000,
+    env: { ...process.env, HOME: dir, GIT_TRACE: trace, CODEANT_TELEMETRY_DISABLED: '1',
+      CODEANT_API_URL: `http://127.0.0.1:${server.address().port}`, CODEANT_API_TOKEN: 'local-test' },
+  });
+  expect(stages).toEqual(['risk_planner', 'feedback_generator']);
+  if (mode === 'headless') {
+    expect(JSON.parse(stdout).meta.reviewed_files.sort()).toEqual(['new.js', 'sample.js']);
+  }
+  expect(await readFile(trace, 'utf8')).not.toContain('git fetch');
+}, 15000);
