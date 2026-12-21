@@ -1,5 +1,9 @@
 # Changelog
 
+## [0.5.20] - 21/12/2026
+
+- `codeant review --uncommitted` now skips the remote Git fetch when collecting staged, unstaged, and untracked changes. This prevents a slow or unresponsive origin from blocking the review at “Fetching changes.”
+
 ## [0.5.19] - 16/12/2026
 
 - `review --last-commit` and `review --last-n-commits` now skip the remote Git fetch.
