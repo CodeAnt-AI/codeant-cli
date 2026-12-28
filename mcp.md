@@ -54,7 +54,7 @@ Results are compact JSON. Any result over `CODEANT_MCP_MAX_RESULT_CHARS` charact
 | Var | Purpose | Default |
 |-----|---------|---------|
 | `CODEANT_API_TOKEN` | API token. Optional: without it the server uses the token saved by `codeant login` or `codeant_login`. | — |
-| `CODEANT_API_URL` | API base URL. Override for self-hosted. | `https://service.codeant.ai` |
+| `CODEANT_API_URL` | API base URL. Override for self-hosted. | `https://api.codeant.ai` |
 | `CODEANT_DASHBOARD_URL` | Web app URL used by `codeant_login`. Needed on self-hosted base URLs. | detected |
 | `CODEANT_READ_ONLY` | `0` or `false` exposes write tools; anything else hides them. | read-only |
 | `CODEANT_TELEMETRY_DISABLED` | `1` or `true` stops usage events (PostHog, tied to the API token). | enabled |
@@ -121,7 +121,7 @@ open -a Claude dist/codeant.mcpb
 
 Claude pops an install dialog asking for the `user_config` fields (all optional):
 - **CodeAnt API token** (sensitive; leave blank and call `codeant_login` instead)
-- **API base URL** (defaults to `https://api.codeant.ai`, which the CLI maps to `https://service.codeant.ai`)
+- **API base URL** (defaults to `https://api.codeant.ai`)
 - **Dashboard URL** (self-hosted only; used by `codeant_login`)
 - **Read-only mode** (defaults to on)
 - **Disable telemetry** (defaults to off)

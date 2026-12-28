@@ -1,8 +1,7 @@
 import { getConfigValue } from './config.js';
 
-const DEFAULT_BASE_URL = 'https://service.codeant.ai';
+const DEFAULT_BASE_URL = 'https://api.codeant.ai';
 const DEFAULT_BASE_URLS = new Set([
-  'https://service.codeant.ai',
   'https://api.codeant.ai',
   'https://dev-api.codeant.ai',
 ]);
